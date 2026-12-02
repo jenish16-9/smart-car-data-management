@@ -1,4 +1,4 @@
-import { api, tokenStore } from './api.js?v=embedded-alert-preferences';
+import { api, tokenStore } from './api.js?v=classified-events';
 
 const app = document.querySelector('#app');
 
@@ -252,18 +252,23 @@ const loaders = {
     await loadVehicles();
     const params = { vehicle_id: state.filters.vehicle === 'All Vehicles' ? '' : state.filters.vehicle };
     const days = daysFor(state.filters.range);
-    const [summary, over, byType, alerts] = await Promise.all([
+    const eventType = state.filters.type === 'All Types' ? '' : state.filters.type.toLowerCase().replaceAll(' ', '_');
+    const [summary, over, byType, classifications] = await Promise.all([
       api.analytics(params),
       api.eventsOverTime({ ...params, days }),
       api.eventsByType(params),
-      api.alerts({ ...params, limit: 50 }),
+      api.classifications({ ...params, days, event_type: eventType, limit: 50 }),
     ]);
     Object.assign(data, toAnalytics(summary, over, byType, days));
-    const details = await Promise.all(alerts.map((alert) => api.alert(alert.id).catch(() => ({ ...alert, analysis: null }))));
-    data.analyticsEvents = details.map((alert) => {
-      const view = toAlertView(alert);
-      return { type: view.eventType, vehicle: view.vehicle, confidence: view.confidenceValue, status: view.status, statusKey: view.statusKey, model: view.model, detected: fmtLong(view.detectedAt) };
-    });
+    data.analyticsEvents = classifications.map((event) => ({
+      type: cap(event.predicted_class),
+      vehicle: event.vehicle_id,
+      confidence: percent(event.confidence * 100),
+      status: event.alert_status ? (ALERT_LABEL[event.alert_status] || cap(event.alert_status)) : 'No alert generated',
+      statusKey: event.alert_status,
+      model: [event.model_name, event.model_version].filter(Boolean).join(' · ') || '—',
+      detected: fmtLong(event.created_at),
+    }));
     data.ranges = ['Last 30 days', 'Last 7 days', 'Last 90 days'];
   },
   async admin() {

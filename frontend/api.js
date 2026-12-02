@@ -131,6 +131,7 @@ export const api = {
   analytics: (params) => apiRequest(`/analytics/summary${queryString(params)}`),
   eventsOverTime: (params) => apiRequest(`/analytics/events-over-time${queryString(params)}`),
   eventsByType: (params) => apiRequest(`/analytics/events-by-type${queryString(params)}`),
+  classifications: (params) => apiRequest(`/analytics/classifications${queryString(params)}`),
 
   // Telemetry
   telemetry: (vehicleId, params) => apiRequest(`/telemetry/${encodeURIComponent(vehicleId)}${queryString(params)}`),

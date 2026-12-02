@@ -139,6 +139,10 @@ async def test_device_audio_upload_classifies_and_preserves_simulation(
     assert alert["audio_record_id"] is None
     assert alert["analysis"]["model_version"] == "baseline-test-1"
     assert alert["analysis"]["event_id"] == event["eventId"]
+    classified = await client.get("/analytics/classifications", headers=admin_headers)
+    assert classified.status_code == 200, classified.text
+    assert classified.json()[0]["alert_id"] == event["alertId"]
+    assert classified.json()[0]["alert_status"] == "open"
 
 
 async def test_audio_model_discovery_and_selection_validation(client, admin_headers, vehicle):

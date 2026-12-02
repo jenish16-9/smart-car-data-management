@@ -1,6 +1,9 @@
 from datetime import datetime
+from uuid import UUID
 
 from pydantic import BaseModel
+
+from app.schemas.alert import AlertStatus
 
 
 class AnalyticsSummary(BaseModel):
@@ -24,3 +27,14 @@ class EventsByTypeItem(BaseModel):
     count: int
     average_confidence: int  # percent
     last_detected: datetime | None
+
+
+class ClassifiedEvent(BaseModel):
+    vehicle_id: str
+    predicted_class: str
+    confidence: float
+    model_name: str | None = None
+    model_version: str | None = None
+    created_at: datetime
+    alert_id: UUID | None = None
+    alert_status: AlertStatus | None = None

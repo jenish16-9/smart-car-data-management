@@ -35,6 +35,16 @@ async def get_for_audios(db: AsyncIOMotorDatabase, audio_record_ids: list[str]) 
     return {doc["audio_record_id"]: normalize(doc) async for doc in cursor}
 
 
+async def recent_classifications(
+    db: AsyncIOMotorDatabase, vehicle_codes: list[str] | None, *, days: int, event_type: str | None, limit: int
+) -> list[dict[str, Any]]:
+    query = {**_scope(vehicle_codes), "created_at": {"$gte": datetime.now(UTC) - timedelta(days=days)}}
+    if event_type:
+        query["predicted_class"] = event_type
+    cursor = db[AUDIO_ANALYSIS].find(query, {"_id": 0}).sort([("created_at", -1), ("_id", -1)]).limit(limit)
+    return [normalize(doc) async for doc in cursor]
+
+
 async def summary(db: AsyncIOMotorDatabase, vehicle_codes: list[str] | None) -> dict[str, float]:
     pipeline = [
         {"$match": _scope(vehicle_codes)},

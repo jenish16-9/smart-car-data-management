@@ -78,3 +78,31 @@ async def test_analytics_scoped_to_assigned_vehicles(client, admin_headers, user
     assert (
         await client.get("/analytics/summary", params={"vehicle_id": "CAR-1024"}, headers=user_headers)
     ).status_code == 404
+    assert (await client.get("/analytics/classifications", headers=user_headers)).json() == []
+    assert (
+        await client.get("/analytics/classifications", params={"vehicle_id": "CAR-1024"}, headers=user_headers)
+    ).status_code == 404
+
+
+async def test_recent_classifications_include_results_without_alerts(client, admin_headers, vehicle, monkeypatch):
+    results = iter([("normal", 0.95), ("glass_breaking", 0.50), ("screaming", 0.90)])
+    monkeypatch.setattr(audio_classifier, "classify_audio", lambda _p: _result(*next(results)))
+    for name in ("normal.wav", "quiet.wav", "scream.wav"):
+        await _upload(client, admin_headers, name)
+    alerts = (await client.get("/alerts", headers=admin_headers)).json()
+    assert len(alerts) == 1
+    alert_id = alerts[0]["id"]
+    assert (await client.post(f"/alerts/{alert_id}/resolve", headers=admin_headers)).status_code == 200
+
+    path = "/analytics/classifications"
+    response = await client.get(path, headers=admin_headers)
+    assert response.status_code == 200, response.text
+    events = response.json()
+    assert [row["predicted_class"] for row in events] == ["screaming", "glass_breaking", "normal"]
+    assert [(row["alert_id"], row["alert_status"]) for row in events] == [
+        (alert_id, "resolved"),
+        (None, None),
+        (None, None),
+    ]
+    normal = await client.get(path, params={"event_type": "normal", "limit": 1}, headers=admin_headers)
+    assert normal.json() == [events[-1]]

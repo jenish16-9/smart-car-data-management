@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.alert import Alert, AlertAction
@@ -19,6 +19,17 @@ async def create(session: AsyncSession, **fields: object) -> Alert:
 async def get(session: AsyncSession, alert_id: UUID) -> Alert | None:
     result = await session.execute(select(Alert).where(Alert.id == alert_id).execution_options(populate_existing=True))
     return result.scalar_one_or_none()
+
+
+async def for_classifications(
+    session: AsyncSession, audio_ids: set[UUID], event_ids: set[str], vehicle_ids: list[UUID] | None
+) -> list[Alert]:
+    if not audio_ids and not event_ids:
+        return []
+    query = select(Alert).where(or_(Alert.audio_record_id.in_(audio_ids), Alert.simulation_event_id.in_(event_ids)))
+    if vehicle_ids is not None:
+        query = query.where(Alert.vehicle_id.in_(vehicle_ids))
+    return list((await session.scalars(query.order_by(Alert.detected_at, Alert.id))).all())
 
 
 async def list_alerts(
