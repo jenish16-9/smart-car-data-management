@@ -66,9 +66,15 @@ def _send_email(recipient: str, alert: Alert, vehicle_code: str) -> None:
         f"Vehicle: {vehicle_code}\nCategory: {alert.event_type}\nSeverity: {alert.severity}\n"
         f"Confidence: {alert.confidence:.0%}\nDetected at: {alert.detected_at.isoformat()}"
     )
-    with smtplib.SMTP_SSL(
-        settings.alert_smtp_host, settings.alert_smtp_port, timeout=5, context=ssl.create_default_context()
-    ) as client:
+    context = ssl.create_default_context()
+    host, port = settings.alert_smtp_host, settings.alert_smtp_port
+    if settings.alert_smtp_starttls:
+        connection = smtplib.SMTP(host, port, timeout=5)
+    else:
+        connection = smtplib.SMTP_SSL(host, port, timeout=5, context=context)
+    with connection as client:
+        if settings.alert_smtp_starttls:
+            client.starttls(context=context)
         if settings.alert_smtp_username:
             client.login(settings.alert_smtp_username, settings.alert_smtp_password)
         client.send_message(message)

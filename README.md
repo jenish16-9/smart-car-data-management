@@ -253,7 +253,8 @@ prerecorded, and every event from the script is marked as a simulation.
 
 For outbound email, set `ALERT_SMTP_HOST`, `ALERT_EMAIL_FROM`, and your relay credentials
 (`ALERT_SMTP_USERNAME` / `ALERT_SMTP_PASSWORD`) in the backend's private `.env`, then restart the API.
-The relay must support implicit TLS (port 465 by default, configurable via `ALERT_SMTP_PORT`).
+For implicit TLS (standard SES SMTP), use `ALERT_SMTP_PORT=465` and `ALERT_SMTP_STARTTLS=false`.
+For STARTTLS (SES Mail Manager), use `ALERT_SMTP_PORT=587` and `ALERT_SMTP_STARTTLS=true`.
 Email is opt-in and goes to the account's registered address after a classified alert is saved.
 Simulated alerts require separate opt-in and have a `[Simulation]` subject prefix. Delivery is
 best-effort with server-side failure logging. Alerts remain visible in-app without an SMTP relay.
