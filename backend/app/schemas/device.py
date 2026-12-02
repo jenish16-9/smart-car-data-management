@@ -183,7 +183,7 @@ class DeviceOut(DeviceSummary):
 
 
 class DeviceRegisteredOut(DeviceOut):
-    device_key: str = Field(description="Shown once. Send it as the X-Device-Key header on heartbeats.")
+    device_key: str = Field(description="Shown once. Use X-Device-Key for heartbeats and simulated edge audio.")
 
 
 class DeviceConfiguration(BaseModel):

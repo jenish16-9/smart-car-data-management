@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.dependencies import get_auth_context, get_current_user, optional_bearer
-from app.core.errors import UnprocessableError
+from app.core.errors import UnauthorizedError, UnprocessableError
 from app.db.mongodb import get_mongo_db
 from app.db.postgres import get_session
 from app.models.user import User
@@ -197,6 +197,30 @@ async def classify_audio(
     session: AsyncSession = Depends(get_session),
     mongo: AsyncIOMotorDatabase = Depends(get_mongo_db),
 ) -> SimulatedAudioEvent:
+    audio_bytes = await _read_wav(audio)
+    return await device_service.classify_simulated_audio(
+        session, mongo, user, device_id, audio_bytes, location=location or None, model_id=model_id
+    )
+
+
+@router.post("/{device_id}/simulated-edge-audio", response_model=SimulatedAudioEvent)
+async def simulated_edge_audio(
+    device_id: str,
+    audio: UploadFile = File(...),
+    location: str | None = Form(default=None, max_length=200),
+    x_device_key: str | None = Header(default=None),
+    session: AsyncSession = Depends(get_session),
+    mongo: AsyncIOMotorDatabase = Depends(get_mongo_db),
+) -> SimulatedAudioEvent:
+    if not x_device_key:
+        raise UnauthorizedError("X-Device-Key is required")
+    audio_bytes = await _read_wav(audio)
+    return await device_service.ingest_edge_simulation(
+        session, mongo, device_id, x_device_key, audio_bytes, location=location or None
+    )
+
+
+async def _read_wav(audio: UploadFile) -> bytes:
     filename = (audio.filename or "").lower()
     if not filename.endswith(".wav"):
         raise UnprocessableError("Only .wav audio files are supported")
@@ -208,6 +232,4 @@ async def classify_audio(
         raise UnprocessableError(f"Audio file exceeds the {settings.audio_upload_max_bytes // 1_000_000} MB limit")
     if not audio_bytes.startswith(b"RIFF") or audio_bytes[8:12] != b"WAVE":
         raise UnprocessableError("Audio file must be a valid WAV container")
-    return await device_service.classify_simulated_audio(
-        session, mongo, user, device_id, audio_bytes, location=location or None, model_id=model_id
-    )
+    return audio_bytes

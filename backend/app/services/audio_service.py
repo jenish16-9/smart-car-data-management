@@ -20,9 +20,15 @@ from app.core.errors import NotFoundError
 from app.models.audio import AudioRecord
 from app.models.common import utcnow
 from app.models.user import User
-from app.repositories import analysis_repository, audio_repository, telemetry_repository, vehicle_repository
+from app.repositories import (
+    alert_repository,
+    analysis_repository,
+    audio_repository,
+    telemetry_repository,
+    vehicle_repository,
+)
 from app.schemas.audio import AnalysisOut, AudioCreate, AudioOut
-from app.services import alert_service, audio_classifier, vehicle_service
+from app.services import alert_service, audio_classifier, notification_service, vehicle_service
 
 logger = logging.getLogger(__name__)
 
@@ -96,6 +102,10 @@ async def create_audio(
         message=f"Audio {audio.file_name} classified as {document['predicted_class']}",
         timestamp=utcnow(),
     )
+    if alert_id is not None:
+        alert = await alert_repository.get(session, alert_id)
+        if alert is not None:
+            await notification_service.deliver_classified_alert(session, mongo, alert)
     return AudioOut.from_model(audio, analysis=AnalysisOut.from_document(document), alert_id=alert_id)
 
 

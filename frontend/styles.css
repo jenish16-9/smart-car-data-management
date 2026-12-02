@@ -162,6 +162,9 @@ td { padding: 13px 14px; border-bottom: 1px solid #e8eef6; white-space: nowrap; 
 .toggle::after { content: ""; width: 22px; height: 22px; background: white; border-radius: 50%; display: block; transition: transform .2s; }
 .toggle.on { background: var(--blue); } .toggle.on::after { transform: translateX(22px); }
 .activity { margin-top: 18px; }
+.alert-preferences > summary { cursor: pointer; font-weight: 700; }
+.alert-preferences[open] > summary { margin-bottom: 16px; }
+.alert-preferences { margin: 0 0 18px; }
 .register-shell .auth-card { width: min(600px, 100%); }
 @media (max-width: 1000px) { .app-shell { grid-template-columns: 80px 1fr; } .side-brand { font-size: 0; } .nav-btn { justify-content: center; padding: 15px; } .nav-btn span:last-child { display: none; } .top-brand { font-size: 20px; } .metrics { grid-template-columns: repeat(2, 1fr); } }
 @media (max-width: 720px) { .app-shell { display: block; } .sidebar { padding: 8px; position: sticky; top: 0; z-index: 10; height: auto; } .side-brand { display: none; } .nav { display: flex; overflow-x: auto; } .nav-btn { min-width: max-content; } .nav-btn span:last-child { display: block; } .topbar { height: auto; padding: 15px 18px; flex-wrap: wrap; } .top-actions { width: 100%; justify-content: space-between; } .content { padding: 24px 16px; } .page-title { font-size: 30px; } .metrics, .dashboard-grid, .map-layout, .two-col, .filters { grid-template-columns: 1fr; } .auth-card { padding: 30px 24px; } .car-panel { min-height: 480px; } .vehicle-status-grid { grid-template-columns: 1fr; } }

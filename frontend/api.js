@@ -87,6 +87,10 @@ export const api = {
   // Vehicles
   vehicles: () => apiRequest('/vehicles'),
   vehicle: (id) => apiRequest(`/vehicles/${encodeURIComponent(id)}`),
+  alertSubscription: (id) => apiRequest(`/vehicles/${encodeURIComponent(id)}/alert-subscription`),
+  updateAlertSubscription: (id, preferences) => apiRequest(`/vehicles/${encodeURIComponent(id)}/alert-subscription`, {
+    method: 'PUT', body: JSON.stringify(preferences),
+  }),
   createVehicle: (vehicle) => post('/vehicles', vehicle),
   updateVehicle: (id, vehicle) => apiRequest(`/vehicles/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(vehicle) }),
   removeVehicle: (id) => apiRequest(`/vehicles/${encodeURIComponent(id)}`, { method: 'DELETE' }),

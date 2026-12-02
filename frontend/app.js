@@ -1,8 +1,17 @@
-import { api, tokenStore } from './api.js';
+import { api, tokenStore } from './api.js?v=embedded-alert-preferences';
 
 const app = document.querySelector('#app');
 
-const state = { page: location.hash.replace('#/', '') || 'dashboard', user: null, userName: 'Admin', vehicle: 'CAR-1024', deviceId: null, alertId: null, mapVehicle: 'All Vehicles', filters: { vehicle: 'All Vehicles', type: 'All Types', range: '' }, loading: false, notice: '' };
+function pageFromHash() {
+  const page = location.hash.replace('#/', '') || 'dashboard';
+  if (page === 'subscriptions') {
+    history.replaceState(null, '', '#/alerts');
+    return 'alerts';
+  }
+  return page;
+}
+
+const state = { page: pageFromHash(), user: null, userName: 'Admin', vehicle: 'CAR-1024', deviceId: null, alertId: null, mapVehicle: 'All Vehicles', filters: { vehicle: 'All Vehicles', type: 'All Types', range: '' }, loading: false, notice: '' };
 
 const icons = { dashboard: '▦', map: '⌖', alerts: '♧', car: '▱', analytics: '▥', user: '●', audio: '▥', clock: '◷', check: '✓', bell: '♧' };
 
@@ -31,7 +40,8 @@ function navIcon(type) {
 function carIllustration() { return `<svg viewBox="0 0 300 190" role="img" aria-label="Top view of CAR-1024"><ellipse cx="150" cy="96" rx="112" ry="76" fill="#eaf2fb" stroke="#5f7897" stroke-width="8"/><path d="M91 59c8-17 24-28 42-31h34c18 3 34 14 42 31l13 31v30l-13 31c-8 17-24 28-42 31h-34c-18-3-34-14-42-31l-13-31V90l13-31Z" fill="#fdfefe" stroke="#b8cadd" stroke-width="5"/><path d="M112 64c7-14 18-20 32-22h12c14 2 25 8 32 22l7 16h-90l7-16Z" fill="#2e4c70" stroke="#8ca6c2" stroke-width="4"/><path d="M105 85h90v29h-90Z" fill="#bdd0e3" stroke="#8ca6c2" stroke-width="4"/><path d="M112 125h76l-7 14c-7 12-17 18-31 20h-0c-14-2-24-8-31-20l-7-14Z" fill="#2e4c70" stroke="#8ca6c2" stroke-width="4"/><rect x="65" y="70" width="25" height="47" rx="9" fill="#2f4967"/><rect x="210" y="70" width="25" height="47" rx="9" fill="#2f4967"/><path d="M112 48h76M112 144h76" stroke="#ffffff" stroke-width="4" stroke-linecap="round"/></svg>`; }
 
 function brandMark() { return `<div class="brand-mark" aria-label="AudioGuard logo"><span></span><span></span><span></span><span></span><span></span></div>`; }
-function nav() { const items = [['dashboard','Dashboard'],['fleet','Vehicles & Devices'],['map','Live Map'],['alerts','Alert Details'],['car','Car Monitoring & Control'],['analytics','Analytics']]; if (state.user?.role === 'admin') items.push(['admin', 'Admin']); return `<aside class="sidebar"><div class="side-brand">${brandMark()}<div>Smart Car<br/>Data Management</div></div><nav class="nav">${items.map(([id,label]) => `<button class="nav-btn ${state.page===id?'active':''}" data-page="${id}"><span class="nav-icon">${navIcon(id === 'fleet' ? 'car' : id === 'admin' ? 'user' : id)}</span><span>${label}</span></button>`).join('')}</nav></aside>`; }
+const isAdmin = () => state.user?.role === 'admin';
+function nav() { const items = [['dashboard','Dashboard'],['fleet',isAdmin() ? 'Vehicles & Devices' : 'My Vehicles & Devices'],['map','Live Map'],['alerts','Alert Details'],['car',isAdmin() ? 'Car Monitoring & Control' : 'Vehicle Monitoring'],['analytics','Analytics']]; if (isAdmin()) items.push(['admin', 'Admin']); return `<aside class="sidebar"><div class="side-brand">${brandMark()}<div>Smart Car<br/>Data Management</div></div><nav class="nav">${items.map(([id,label]) => `<button class="nav-btn ${state.page===id?'active':''}" data-page="${id}"><span class="nav-icon">${navIcon(id === 'fleet' ? 'car' : id === 'admin' ? 'user' : id)}</span><span>${label}</span></button>`).join('')}</nav></aside>`; }
 // ---------------------------------------------------------------------------
 // Data layer. `data` starts as the built-in sample data (the original static UI) and is
 // replaced by live backend data whenever the API is reachable. If the backend is down,
@@ -194,8 +204,8 @@ const loaders = {
     const code = currentVehicle().code;
     const [devices, models, users] = await Promise.all([
       code === NO_VEHICLE.code ? [] : api.vehicleDevices(code),
-      api.audioModels().catch(() => []),
-      state.user?.role === 'admin' ? api.users() : [],
+      isAdmin() ? api.audioModels().catch(() => []) : [],
+      isAdmin() ? api.users() : [],
     ]);
     data.devices = devices;
     data.audioModels = models;
@@ -206,6 +216,16 @@ const loaders = {
   async alerts() {
     await loadVehicles();
     const code = currentVehicle().code;
+    data.subscription = null;
+    data.subscriptionError = '';
+    if (code !== NO_VEHICLE.code) {
+      try {
+        data.subscription = await api.alertSubscription(code);
+      } catch (err) {
+        if (err.status === 401) throw err;
+        data.subscriptionError = err.message || 'Try again later.';
+      }
+    }
     const list = code === NO_VEHICLE.code ? [] : await api.alerts({ vehicle_id: code, limit: 50 });
     data.alertList = list.map((a) => ({ id: a.id, label: `${cap(a.event_type)} · ${fmtDateTime(a.detected_at)} · ${ALERT_LABEL[a.status] || a.status}` }));
     const pick = list.find((a) => a.id === state.alertId) || list.find((a) => a.status !== 'resolved') || list[0];
@@ -319,12 +339,17 @@ function initLiveMap() {
 function alertPage() {
   const a = data.alert;
   const picker = data.live && data.alertList.length ? `<div class="filter" style="margin-bottom:18px"><label>Alert (${esc(state.vehicle)})</label><select class="select-control" id="alertPick">${data.alertList.map((x) => `<option value="${esc(x.id)}" ${x.id === state.alertId ? 'selected' : ''}>${esc(x.label)}</option>`).join('')}</select></div>` : '';
-  if (!a) return shell(`<h1 class="page-title">Alert Details</h1><div class="panel"><p>No alerts have been raised for ${esc(state.vehicle)}.</p></div>`);
-  return shell(`<h1 class="page-title">Alert Details</h1>${picker}<div class="panel"><div class="alert-hero"><div class="alert-symbol">!</div><div><h2>${esc(a.title)}</h2><span class="status-pill ${a.tone}">${esc(a.severity)}</span>${a.isSimulation ? '<span class="status-pill amber">Simulation</span>' : ''}<div class="alert-meta" style="margin-top:18px"><span>▱ ${esc(data.live ? a.vehicle : state.vehicle)}</span><span>◷ ${esc(a.time)}</span><span>♩ ${esc(a.confidence)}</span><span>⌖ ${esc(a.location)}</span><span class="status-pill ${ALERT_TONE[a.statusKey] || 'blue'}">${esc(a.status)}</span></div></div></div><div class="action-row"><button class="primary-btn" id="ackBtn" ${a.statusKey !== 'open' ? 'disabled' : ''}>✓ ${a.statusKey === 'open' ? 'Acknowledge Alert' : a.status}</button><button class="secondary-btn" id="resolveBtn" ${a.statusKey === 'resolved' ? 'disabled' : ''}>✓ ${a.statusKey === 'resolved' ? 'Fixed' : 'Mark as Fixed'}</button><button class="secondary-btn" id="audioBtn">♩ View Audio Record</button></div></div><div class="grid two-col"><div class="panel"><h2 class="section-title">Detection Information</h2><div class="detail-list"><div class="detail-row">▣ <span>Model Used</span><strong>${esc(a.model)}</strong></div><div class="detail-row">◷ <span>Processing Time</span><strong>${esc(a.ms)}</strong></div><div class="detail-row">▤ <span>${a.isSimulation ? 'Simulation Event ID' : 'Audio Record ID'}</span><strong>${esc(a.audio)}</strong></div><div class="detail-row">ⓘ <span>Recommended Action</span><strong>Check vehicle surroundings and verify vehicle status.</strong></div></div></div><div class="panel"><h2 class="section-title">Alert Timeline</h2><div class="timeline"><div class="timeline-item"><span class="timeline-dot active"></span><div><strong>Detected</strong><div>${esc(a.time)}</div></div></div><div class="timeline-item"><span class="timeline-dot"></span><div><strong>Reviewed</strong><div>${esc(a.reviewed)}</div></div></div><div class="timeline-item"><span class="timeline-dot"></span><div><strong>Notification Sent</strong><div>-</div></div></div></div></div></div>`);
+  const preferences = alertPreferencesPanel();
+  if (!a) return shell(`<h1 class="page-title">Alert Details</h1>${preferences}<div class="panel"><p>No alerts have been raised for ${esc(state.vehicle)}.</p></div>`);
+  return shell(`<h1 class="page-title">Alert Details</h1>${preferences}${picker}<div class="panel"><div class="alert-hero"><div class="alert-symbol">!</div><div><h2>${esc(a.title)}</h2><span class="status-pill ${a.tone}">${esc(a.severity)}</span>${a.isSimulation ? '<span class="status-pill amber">Simulation</span>' : ''}<div class="alert-meta" style="margin-top:18px"><span>▱ ${esc(data.live ? a.vehicle : state.vehicle)}</span><span>◷ ${esc(a.time)}</span><span>♩ ${esc(a.confidence)}</span><span>⌖ ${esc(a.location)}</span><span class="status-pill ${ALERT_TONE[a.statusKey] || 'blue'}">${esc(a.status)}</span></div></div></div><div class="action-row">${isAdmin() ? `<button class="primary-btn" id="ackBtn" ${a.statusKey !== 'open' ? 'disabled' : ''}>✓ ${a.statusKey === 'open' ? 'Acknowledge Alert' : a.status}</button><button class="secondary-btn" id="resolveBtn" ${a.statusKey === 'resolved' ? 'disabled' : ''}>✓ ${a.statusKey === 'resolved' ? 'Fixed' : 'Mark as Fixed'}</button>` : ''}<button class="secondary-btn" id="audioBtn">♩ View Audio Record</button></div></div><div class="grid two-col"><div class="panel"><h2 class="section-title">Detection Information</h2><div class="detail-list"><div class="detail-row">▣ <span>Model Used</span><strong>${esc(a.model)}</strong></div><div class="detail-row">◷ <span>Processing Time</span><strong>${esc(a.ms)}</strong></div><div class="detail-row">▤ <span>${a.isSimulation ? 'Simulation Event ID' : 'Audio Record ID'}</span><strong>${esc(a.audio)}</strong></div><div class="detail-row">ⓘ <span>Recommended Action</span><strong>Check vehicle surroundings and verify vehicle status.</strong></div></div></div><div class="panel"><h2 class="section-title">Alert Timeline</h2><div class="timeline"><div class="timeline-item"><span class="timeline-dot active"></span><div><strong>Detected</strong><div>${esc(a.time)}</div></div></div><div class="timeline-item"><span class="timeline-dot"></span><div><strong>Reviewed</strong><div>${esc(a.reviewed)}</div></div></div><div class="timeline-item"><span class="timeline-dot"></span><div><strong>Notification Sent</strong><div>-</div></div></div></div></div></div>`);
 }
 
 function carPage() {
   const v = currentVehicle();
+  const title = isAdmin() ? 'Car Monitoring &amp; Control' : 'Vehicle Monitoring';
+  if (v === NO_VEHICLE) {
+    return shell(`<h1 class="page-title">${title}</h1><div class="panel empty-state">No vehicles available.</div>`);
+  }
   const d = currentDevice(v);
   const c = controlsOf(v);
   const selector = v.devices.some((x) => x.status !== 'RETIRED') ? `<div class="control-item"><span class="control-label">▣ Device</span><select class="select-control" style="width:230px" id="deviceSelect">${v.devices.filter((x) => x.status !== 'RETIRED').map((x) => `<option value="${esc(x.id)}" ${d && x.id === d.id ? 'selected' : ''}>${esc(deviceLabel(x))}</option>`).join('')}</select>${d ? devicePill(d.status) : ''}</div>` : '';
@@ -333,7 +358,7 @@ function carPage() {
   const retired = v.devices.filter((x) => x.status === 'RETIRED');
   const devicePanel = v.devices.length ? `<div class="panel activity"><h2 class="section-title">Devices (${active.length})</h2><div class="table-wrap"><table><thead><tr><th>Name</th><th>Type</th><th>Hardware ID</th><th>Status</th><th>Last Heartbeat</th></tr></thead><tbody>${active.map(deviceRow).join('') || emptyRow(5, 'No active devices')}</tbody></table></div>${retired.length ? `<h2 class="section-title" style="margin-top:18px">Retired devices</h2><div class="table-wrap"><table><tbody>${retired.map(deviceRow).join('')}</tbody></table></div>` : ''}</div>` : '';
   const rows = data.activity.length ? data.activity.map((r) => `<tr><td>${esc(r[0])}</td><td>${esc(r[1])}</td><td>${esc(r[2])}</td><td><span class="status-pill green">Success</span></td></tr>`).join('') : emptyRow(4, 'No device activity recorded yet');
-  return shell(`<h1 class="page-title">Car Monitoring &amp; Control</h1><div class="grid two-col"><div class="panel car-panel"><div class="car-header"><div><h2>${esc(v.code)} ${connectedPill(v)}</h2><div class="car-subtitle">▱ &nbsp; ${esc(v.type)}</div></div></div><div class="car-meta"><span>◷ &nbsp; Last Seen: ${esc(v.lastSeen)}</span><span>|</span><span>◷ &nbsp; Uptime: ${esc(v.uptime)}</span></div><div class="vehicle-overview"><div class="vehicle-overview-title"><span class="vehicle-badge">${svgIcon('car')}</span><span>Vehicle Overview</span></div><div class="vehicle-status-grid"><div class="vehicle-status-card"><small>Engine</small><strong>${statePill(v.engine)}</strong></div><div class="vehicle-status-card"><small>Cabin Audio</small><strong>${statePill(v.microphone)}</strong></div><div class="vehicle-status-card"><small>GPS Location</small><strong>${statePill(v.gps)}</strong></div><div class="vehicle-status-card"><small>Latest Sync</small><strong>${esc(v.sync)}</strong></div></div></div></div><div class="panel"><h2 class="section-title">Device Controls</h2><div class="control-list">${selector}<div class="control-item"><span class="control-label">♩ Microphone ${statePill(v.microphone)}</span></div><div class="control-item"><span class="control-label">▥ Audio Capture</span><button class="toggle ${c.capture ? 'on' : ''}" id="captureToggle" aria-pressed="${c.capture}" aria-label="Toggle audio capture"></button><span>${c.capture ? 'Enabled' : 'Disabled'}</span></div><div class="control-item"><span class="control-label">⚙ Monitoring Mode</span><select class="select-control" style="width:150px" id="modeSelect">${[['continuous', 'Continuous'], ['motion_triggered', 'Motion Triggered'], ['paused', 'Paused']].map(([value, label]) => `<option value="${value}" ${c.mode === value ? 'selected' : ''}>${label}</option>`).join('')}</select></div><button class="primary-btn" id="recordBtn">◉ ${c.recording ? 'Stop Recording' : 'Start Recording'}</button><button class="secondary-btn" id="pauseBtn">Ⅱ ${c.mode === 'paused' ? 'Resume Monitoring' : 'Pause Monitoring'}</button><button class="secondary-btn" id="refreshBtn">⟳ Refresh Status</button></div></div></div>${devicePanel}<div class="panel activity"><h2 class="section-title">Recent Device Activity</h2><div class="table-wrap"><table><thead><tr><th>Time</th><th>Event</th><th>Details</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table></div></div>`);
+  return shell(`<h1 class="page-title">${title}</h1><div class="grid two-col"><div class="panel car-panel"><div class="car-header"><div><h2>${esc(v.code)} ${connectedPill(v)}</h2><div class="car-subtitle">▱ &nbsp; ${esc(v.type)}</div></div></div><div class="car-meta"><span>◷ &nbsp; Last Seen: ${esc(v.lastSeen)}</span><span>|</span><span>◷ &nbsp; Uptime: ${esc(v.uptime)}</span></div><div class="vehicle-overview"><div class="vehicle-overview-title"><span class="vehicle-badge">${svgIcon('car')}</span><span>Vehicle Overview</span></div><div class="vehicle-status-grid"><div class="vehicle-status-card"><small>Engine</small><strong>${statePill(v.engine)}</strong></div><div class="vehicle-status-card"><small>Cabin Audio</small><strong>${statePill(v.microphone)}</strong></div><div class="vehicle-status-card"><small>GPS Location</small><strong>${statePill(v.gps)}</strong></div><div class="vehicle-status-card"><small>Latest Sync</small><strong>${esc(v.sync)}</strong></div></div></div></div><div class="panel"><h2 class="section-title">${isAdmin() ? 'Device Controls' : 'Device Status'}</h2><div class="control-list">${selector}<div class="control-item"><span class="control-label">♩ Microphone ${statePill(v.microphone)}</span></div><div class="control-item"><span class="control-label">▥ Audio Capture</span>${isAdmin() ? `<button class="toggle ${c.capture ? 'on' : ''}" id="captureToggle" aria-pressed="${c.capture}" aria-label="Toggle audio capture"></button>` : ''}<span>${c.capture ? 'Enabled' : 'Disabled'}</span></div><div class="control-item"><span class="control-label">⚙ Monitoring Mode</span>${isAdmin() ? `<select class="select-control" style="width:150px" id="modeSelect">${[['continuous', 'Continuous'], ['motion_triggered', 'Motion Triggered'], ['paused', 'Paused']].map(([value, label]) => `<option value="${value}" ${c.mode === value ? 'selected' : ''}>${label}</option>`).join('')}</select></div><button class="primary-btn" id="recordBtn">◉ ${c.recording ? 'Stop Recording' : 'Start Recording'}</button><button class="secondary-btn" id="pauseBtn">Ⅱ ${c.mode === 'paused' ? 'Resume Monitoring' : 'Pause Monitoring'}</button>` : `<span>${esc(cap(c.mode))}</span></div>`}<button class="secondary-btn" id="refreshBtn">⟳ Refresh Status</button></div></div></div>${devicePanel}<div class="panel activity"><h2 class="section-title">Recent Device Activity</h2><div class="table-wrap"><table><thead><tr><th>Time</th><th>Event</th><th>Details</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table></div></div>`);
 }
 
 function analytics() {
@@ -349,6 +374,31 @@ function analytics() {
   const recent = data.analyticsEvents.filter((event) => state.filters.type === 'All Types' || event.type === state.filters.type);
   const rows = recent.length ? recent.map((event) => `<tr><td>${esc(event.type)}</td><td>${esc(event.vehicle)}</td><td>${esc(event.confidence)}</td><td><span class="status-pill ${ALERT_TONE[event.statusKey] || 'blue'}">${esc(event.status)}</span></td><td>${esc(event.model)}</td><td>${esc(event.detected)}</td></tr>`).join('') : emptyRow(6, 'No classified events recorded yet');
   return shell(`<h1 class="page-title">Audio Event Analytics</h1><div class="panel"><div class="grid filters"><div class="filter"><label>Vehicle</label><select class="select-control" id="fVehicle"><option>All Vehicles</option>${data.vehicles.map((v) => option(v.code, state.filters.vehicle)).join('')}</select></div><div class="filter"><label>Date Range</label><select class="select-control" id="fRange">${ranges}</select></div><div class="filter"><label>Event Type</label><select class="select-control" id="fType"><option>All Types</option>${typeNames.map((t) => option(t, state.filters.type)).join('')}</select></div><button class="primary-btn" id="applyFilters">Apply Filters</button></div></div><div class="grid metrics" style="margin-top:18px">${metric(svgIcon('audio'), 'Total Events', s.events)}${metric(svgIcon('alert'), 'Critical Events', s.critical)}${metric(svgIcon('detection'), 'Average Confidence', s.confidence)}${metric(svgIcon('car'), 'Resolution Rate', s.resolution)}</div><div class="grid two-col" style="margin-top:18px"><div class="panel events-chart"><h2 class="section-title">Events Over Time</h2><div class="bar-chart" style="height:240px"><div class="bar-chart-inner">${data.overTime.map((b) => `<div class="bar" style="height:${b.h}%" title="${esc(b.tip || '')}"><span>${esc(b.label)}</span></div>`).join('')}</div></div></div><div class="panel"><h2 class="section-title">Events by Type</h2><div class="donut" ${donut}></div><div class="detail-list">${shownTypes.slice(0, 3).map((t) => `<div class="detail-row"><span class="status-pill ${t.tone}">${esc(t.name)}</span><strong>${t.count}</strong></div>`).join('')}</div></div></div><div class="panel" style="margin-top:18px"><h2 class="section-title">Recent Classified Events</h2><div class="table-wrap"><table><thead><tr><th>Event Type</th><th>Vehicle</th><th>Confidence</th><th>Status</th><th>Model Used</th><th>Detected</th></tr></thead><tbody>${rows}</tbody></table></div></div>`);
+}
+
+function alertPreferencesPanel() {
+  if (currentVehicle() === NO_VEHICLE || !data.live) return '';
+  if (!data.subscription) {
+    return `<section class="panel activity"><h2 class="section-title">Alert Preferences</h2><p>Could not load preferences. ${esc(data.subscriptionError)}</p></section>`;
+  }
+  const preferences = data.subscription;
+  const categories = [
+    ['emergency_vehicle_siren', 'Emergency vehicle siren'], ['glass_breaking', 'Glass breaking'],
+    ['screaming', 'Screaming'], ['gunshot', 'Gunshot'], ['crash', 'Crash'],
+    ['tire_skidding', 'Tire skidding'], ['abnormal_engine_noise', 'Abnormal engine noise'],
+  ];
+  const choices = categories.map(([value, label]) => `<label class="check">
+    <input type="checkbox" name="event_types" value="${value}" ${preferences.event_types.includes(value) ? 'checked' : ''}> ${label}
+  </label>`).join('');
+  return `<details class="panel activity alert-preferences"><summary>Alert Preferences</summary>
+  <form class="data-form" id="subscriptionForm">
+    <h2 class="section-title">${esc(state.vehicle)}</h2>
+    <label class="check"><input type="checkbox" name="email_enabled" ${preferences.email_enabled ? 'checked' : ''}> Email alerts to ${esc(state.user.email)}</label>
+    <label class="check"><input type="checkbox" name="include_simulations" ${preferences.include_simulations ? 'checked' : ''}> Include simulated alerts</label>
+    <fieldset><legend>Alert categories</legend>${choices}<p class="help-text">Leave all categories unchecked to receive every supported category.</p></fieldset>
+    <button class="primary-btn">Save alert preferences</button>
+    <p class="help-text" id="subscriptionFeedback" role="status" hidden></p>
+  </form></details>`;
 }
 
 function adminPage() {
@@ -372,10 +422,21 @@ function fleetPage() {
   const device = data.devices.find((item) => item.id === state.deviceId);
   const deviceRows = data.devices.map((item) => `<button class="record-card ${item.id === state.deviceId ? 'selected-record' : ''}" data-device-id="${esc(item.id)}"><span><strong>${esc(item.name)}</strong><small>${esc(item.hardware_id)}</small></span><span><small>Last heartbeat</small><strong>${item.last_heartbeat_at ? esc(ago(item.last_heartbeat_at)) : 'Never'}</strong></span>${statePill(item.state)}</button>`).join('');
   const history = data.heartbeats.map((item) => `<tr><td>${esc(fmtDateTime(item.received_at))}</td><td>${esc(item.health)}</td><td>${esc(JSON.stringify(item.metrics))}</td></tr>`).join('');
+  const heartbeatHistory = device ? `<section class="panel activity"><h2 class="section-title">Heartbeat history</h2><div class="table-wrap"><table><thead><tr><th>Received</th><th>Health</th><th>Metrics</th></tr></thead><tbody>${history || emptyRow(3, 'No heartbeat history.')}</tbody></table></div></section>` : '';
+  const deviceList = `<section class="panel"><h2 class="section-title">IoT devices</h2><div class="record-list">${deviceRows || '<div class="empty-state">No active devices for this vehicle.</div>'}</div></section>`;
+  if (!isAdmin()) {
+    const title = '<h1 class="page-title">My Vehicles &amp; IoT Devices</h1>';
+    if (!vehicle) return shell(`${title}<section class="panel empty-state">No vehicles assigned to your account.</section>`);
+    const detail = (label, value) => `<div class="detail-row"><span>${label}</span><strong>${esc(value || '—')}</strong></div>`;
+    const vehicleDetails = `<section class="panel"><h2 class="section-title">Vehicle details</h2><div class="detail-list">${detail('Vehicle code', vehicle.vehicle_code)}${detail('Vehicle type', vehicle.vehicle_type)}${detail('VIN', vehicle.vin)}${detail('License plate', vehicle.license_plate)}${detail('Status', cap(vehicle.status))}</div></section>`;
+    const deviceDetails = device ? `<section class="panel activity"><h2 class="section-title">Device details</h2><div class="detail-list">${detail('Name', device.name)}${detail('Hardware ID', device.hardware_id)}${detail('Firmware version', device.firmware_version)}${detail('Status', cap(device.state))}${detail('Last heartbeat', device.last_heartbeat_at ? fmtDateTime(device.last_heartbeat_at) : 'Never')}${detail('Monitoring mode', cap(device.monitoring_mode))}</div></section>` : '';
+    return shell(`${title}<div class="management-grid">${vehicleDetails}${deviceList}</div>${deviceDetails}${heartbeatHistory}`);
+  }
+  const configuration = device?.configuration ?? {};
   const vehicleSettings = vehicle ? `<form class="panel data-form" id="vehicleUpdateForm"><h2 class="section-title">Selected vehicle</h2><label>Vehicle code<input value="${esc(vehicle.vehicle_code)}" disabled></label><label>Vehicle type<input name="vehicle_type" value="${esc(vehicle.vehicle_type)}" required></label><label>VIN<input name="vin" value="${esc(vehicle.vin || '')}" minlength="17" maxlength="17" pattern="[A-HJ-NPR-Z0-9]{17}" required></label><label>License plate<input name="license_plate" value="${esc(vehicle.license_plate || '')}" maxlength="20" required></label><label>Status<select name="status" class="select-control"><option value="connected" ${vehicle.status === 'connected' ? 'selected' : ''}>Connected</option><option value="disconnected" ${vehicle.status === 'disconnected' ? 'selected' : ''}>Disconnected</option><option value="maintenance" ${vehicle.status === 'maintenance' ? 'selected' : ''}>Maintenance</option></select></label><button class="primary-btn">Save vehicle</button><button class="danger-btn" type="button" id="removeVehicleBtn">Remove vehicle</button></form>` : '<section class="panel empty-state">Register a vehicle to begin.</section>';
   const deviceRegistration = vehicle ? `<form class="panel data-form" id="deviceCreateForm"><h2 class="section-title">Register IoT device</h2><label>Name<input name="name" required maxlength="100"></label><label>Hardware ID<input name="hardware_id" required minlength="3" maxlength="100"></label><label>Firmware version<input name="firmware_version" maxlength="50"></label><button class="primary-btn">Register device</button></form>` : '';
-  const deviceSettings = device ? `<div class="management-grid activity"><form class="panel data-form" id="deviceUpdateForm"><h2 class="section-title">Device details</h2><label>Name<input name="name" value="${esc(device.name)}" required></label><label>Firmware version<input name="firmware_version" value="${esc(device.firmware_version || '')}"></label><button class="primary-btn" ${device.state === 'RETIRED' ? 'disabled' : ''}>Save details</button></form><form class="panel data-form" id="deviceConfigurationForm"><h2 class="section-title">Device settings</h2><label class="check"><input name="captureEnabled" type="checkbox" ${device.configuration.captureEnabled ? 'checked' : ''}> Capture enabled</label><label>Monitoring mode<select name="monitoringMode" class="select-control"><option value="motion_triggered" ${device.configuration.monitoringMode === 'motion_triggered' ? 'selected' : ''}>Event triggered</option><option value="continuous" ${device.configuration.monitoringMode === 'continuous' ? 'selected' : ''}>Continuous</option><option value="paused" ${device.configuration.monitoringMode === 'paused' ? 'selected' : ''}>Paused</option></select></label><label>Heartbeat interval (seconds)<input name="heartbeatIntervalSeconds" type="number" min="5" max="3600" value="${esc(device.configuration.heartbeatIntervalSeconds || 30)}"></label><button class="primary-btn" ${['DISABLED','RETIRED'].includes(device.state) ? 'disabled' : ''}>Save settings</button></form></div><div class="management-grid activity"><form class="panel data-form" id="audioSimulationForm"><h2 class="section-title">Simulate audio event</h2><label>PCM WAV file<input name="audio" type="file" accept=".wav,audio/wav" required></label><label>Location (optional)<input name="location" maxlength="200" placeholder="Parking garage"></label><button class="primary-btn" ${['DISABLED','RETIRED'].includes(device.state) ? 'disabled' : ''}>Classify audio</button><p class="help-text">Uses the configured demo model; results are marked as simulations.</p></form><form class="panel data-form" id="heartbeatForm"><h2 class="section-title">Send test heartbeat</h2><label>Health<select name="health" class="select-control"><option>HEALTHY</option><option>WARNING</option></select></label><div class="form-row"><label>Battery %<input name="batteryPercent" type="number" min="0" max="100"></label><label>Temperature °C<input name="temperatureCelsius" type="number"></label></div><button class="primary-btn" ${device.state === 'RETIRED' ? 'disabled' : ''}>Send heartbeat</button></form><section class="panel"><h2 class="section-title">Lifecycle</h2><div class="action-stack"><button class="secondary-btn" id="disableDeviceBtn" ${['DISABLED','RETIRED'].includes(device.state) ? 'disabled' : ''}>Disable</button><button class="danger-btn" id="retireDeviceBtn" ${device.state === 'RETIRED' ? 'disabled' : ''}>Retire permanently</button><button class="danger-btn" id="removeDeviceBtn">Remove from inventory</button></div><p class="help-text">Removal preserves the PostgreSQL record and MongoDB heartbeat history.</p></section></div><section class="panel activity"><h2 class="section-title">Heartbeat history</h2><div class="table-wrap"><table><thead><tr><th>Received</th><th>Health</th><th>Metrics</th></tr></thead><tbody>${history || emptyRow(3, 'No heartbeat history.')}</tbody></table></div></section>` : '';
-  return shell(`<h1 class="page-title">Vehicles &amp; IoT Devices</h1><div class="management-grid"><form class="panel data-form" id="vehicleCreateForm"><h2 class="section-title">Register vehicle</h2><label>Vehicle code<input name="vehicle_code" placeholder="CAR-1024" required></label><label>Vehicle type<input name="vehicle_type" placeholder="Sedan" required></label><label>VIN<input name="vin" placeholder="1HGCM82633A004352" minlength="17" maxlength="17" pattern="[A-HJ-NPR-Z0-9]{17}" required></label><label>License plate<input name="license_plate" placeholder="8ABC123" maxlength="20" required></label><button class="primary-btn">Register vehicle</button></form>${vehicleSettings}</div><div class="management-grid activity">${deviceRegistration}<section class="panel"><h2 class="section-title">Devices for ${esc(state.vehicle)}</h2><div class="record-list">${deviceRows || '<div class="empty-state">No active devices registered.</div>'}</div></section></div>${deviceSettings}`);
+  const deviceSettings = device ? `<div class="management-grid activity"><form class="panel data-form" id="deviceUpdateForm"><h2 class="section-title">Device details</h2><label>Name<input name="name" value="${esc(device.name)}" required></label><label>Firmware version<input name="firmware_version" value="${esc(device.firmware_version || '')}"></label><button class="primary-btn" ${device.state === 'RETIRED' ? 'disabled' : ''}>Save details</button></form><form class="panel data-form" id="deviceConfigurationForm"><h2 class="section-title">Device settings</h2><label class="check"><input name="captureEnabled" type="checkbox" ${configuration.captureEnabled ? 'checked' : ''}> Capture enabled</label><label>Monitoring mode<select name="monitoringMode" class="select-control"><option value="motion_triggered" ${configuration.monitoringMode === 'motion_triggered' ? 'selected' : ''}>Event triggered</option><option value="continuous" ${configuration.monitoringMode === 'continuous' ? 'selected' : ''}>Continuous</option><option value="paused" ${configuration.monitoringMode === 'paused' ? 'selected' : ''}>Paused</option></select></label><label>Heartbeat interval (seconds)<input name="heartbeatIntervalSeconds" type="number" min="5" max="3600" value="${esc(configuration.heartbeatIntervalSeconds || 30)}"></label><button class="primary-btn" ${['DISABLED','RETIRED'].includes(device.state) ? 'disabled' : ''}>Save settings</button></form></div><div class="management-grid activity"><form class="panel data-form" id="audioSimulationForm"><h2 class="section-title">Simulate audio event</h2><label>PCM WAV file<input name="audio" type="file" accept=".wav,audio/wav" required></label><label>Location (optional)<input name="location" maxlength="200" placeholder="Parking garage"></label><button class="primary-btn" ${['DISABLED','RETIRED'].includes(device.state) ? 'disabled' : ''}>Classify audio</button><p class="help-text">Uses the configured demo model; results are marked as simulations.</p></form><form class="panel data-form" id="heartbeatForm"><h2 class="section-title">Send test heartbeat</h2><label>Health<select name="health" class="select-control"><option>HEALTHY</option><option>WARNING</option></select></label><div class="form-row"><label>Battery %<input name="batteryPercent" type="number" min="0" max="100"></label><label>Temperature °C<input name="temperatureCelsius" type="number"></label></div><button class="primary-btn" ${device.state === 'RETIRED' ? 'disabled' : ''}>Send heartbeat</button></form><section class="panel"><h2 class="section-title">Lifecycle</h2><div class="action-stack"><button class="secondary-btn" id="disableDeviceBtn" ${['DISABLED','RETIRED'].includes(device.state) ? 'disabled' : ''}>Disable</button><button class="danger-btn" id="retireDeviceBtn" ${device.state === 'RETIRED' ? 'disabled' : ''}>Retire permanently</button><button class="danger-btn" id="removeDeviceBtn">Remove from inventory</button></div><p class="help-text">Removal preserves the PostgreSQL record and MongoDB heartbeat history.</p></section></div>` : '';
+  return shell(`<h1 class="page-title">Vehicles &amp; IoT Devices</h1><div class="management-grid"><form class="panel data-form" id="vehicleCreateForm"><h2 class="section-title">Register vehicle</h2><label>Vehicle code<input name="vehicle_code" placeholder="CAR-1024" required></label><label>Vehicle type<input name="vehicle_type" placeholder="Sedan" required></label><label>VIN<input name="vin" placeholder="1HGCM82633A004352" minlength="17" maxlength="17" pattern="[A-HJ-NPR-Z0-9]{17}" required></label><label>License plate<input name="license_plate" placeholder="8ABC123" maxlength="20" required></label><button class="primary-btn">Register vehicle</button></form>${vehicleSettings}</div><div class="management-grid activity">${deviceRegistration}${deviceList}</div>${deviceSettings}${heartbeatHistory}`);
 }
 
 function login(register = false) { return `<main class="auth-shell ${register ? 'register-shell' : ''}"><div class="auth-card">${brandMark()}<h1>Smart Car Data Management</h1><p class="sub">${register ? 'Create your account' : 'Sign in to monitor your vehicle audio system'}</p>${register ? `<div class="form-field"><label>Full Name</label><input id="fullName" placeholder="Enter your full name" autocomplete="name" /></div>` : ''}<div class="form-field"><label>Email Address</label><input id="email" type="email" placeholder="you@example.com" autocomplete="email" /></div><div class="form-field"><label>Password</label><input id="password" type="password" placeholder="Enter your password" autocomplete="${register ? 'new-password' : 'current-password'}" /></div>${register ? `<div class="form-field"><label>Confirm Password</label><input id="confirmPassword" type="password" placeholder="Confirm your password" autocomplete="new-password" /></div>` : ''}<p class="form-error" id="authError" role="alert" hidden></p><div class="auth-actions"><label class="check"><input id="remember" type="checkbox" checked /> ${register ? 'I agree to the Terms and Conditions' : 'Remember me'}</label>${!register ? '<span class="link" id="forgot" role="button" tabindex="0">Forgot password?</span>' : ''}</div><button class="primary-btn full" id="authBtn">${register ? 'Create Account' : 'Sign In'}</button><div class="auth-switch">${register ? 'Already have an account?' : 'Don’t have an account?'} <span class="link" id="switchAuth">${register ? 'Sign In' : 'Create an account'}</span></div></div></main>`; }
@@ -520,19 +581,13 @@ async function fleetAction(action, successMessage = '') {
 function formObject(form) { return Object.fromEntries(new FormData(form)); }
 
 function bindFleet() {
-  const isAdmin = state.user?.role === 'admin';
+  document.querySelectorAll('[data-device-id]').forEach((button) => button.addEventListener('click', async () => { state.deviceId = button.dataset.deviceId; await show(); }));
+  if (!isAdmin()) return;
   const vehicleCreateForm = document.querySelector('#vehicleCreateForm');
-  if (isAdmin && vehicleCreateForm && !vehicleCreateForm.querySelector('[name="owner_id"]')) {
+  if (vehicleCreateForm && !vehicleCreateForm.querySelector('[name="owner_id"]')) {
     const ownerLabel = document.createElement('label');
     ownerLabel.innerHTML = `Associated customer<select name="owner_id"><option value="">Admin / unassigned</option>${data.users.filter((user) => user.role !== 'admin').map((user) => `<option value="${esc(user.id)}">${esc(user.name)} · ${esc(user.email)}</option>`).join('')}</select>`;
     vehicleCreateForm.insertBefore(ownerLabel, vehicleCreateForm.querySelector('button'));
-  }
-  if (!isAdmin) {
-    ['#vehicleCreateForm', '#vehicleUpdateForm', '#deviceCreateForm', '#deviceUpdateForm', '#deviceConfigurationForm', '#audioSimulationForm', '#heartbeatForm'].forEach((selector) => document.querySelector(selector)?.remove());
-    ['#removeVehicleBtn', '#disableDeviceBtn', '#retireDeviceBtn', '#removeDeviceBtn', '#recordBtn', '#pauseBtn', '#captureToggle', '#modeSelect', '#ackBtn', '#resolveBtn'].forEach((selector) => {
-      const control = document.querySelector(selector);
-      if (control) { control.disabled = true; control.title = 'Administrator access required'; }
-    });
   }
   const audioForm = document.querySelector('#audioSimulationForm');
   if (audioForm && !audioForm.querySelector('[name="modelId"]')) {
@@ -540,11 +595,27 @@ function bindFleet() {
     label.innerHTML = `Classification model<select name="modelId" class="select-control">${data.audioModels.map((model) => `<option value="${esc(model.id)}" ${model.available ? '' : 'disabled'}>${esc(model.name)} · ${esc(model.version)}${model.available ? '' : ' (unavailable)'}</option>`).join('') || '<option value="default">Configured default model</option>'}</select>`;
     audioForm.insertBefore(label, audioForm.querySelector('label'));
   }
-  document.querySelectorAll('[data-device-id]').forEach((button) => button.addEventListener('click', async () => { state.deviceId = button.dataset.deviceId; await show(); }));
+
   document.querySelector('#vehicleCreateForm')?.addEventListener('submit', (event) => { event.preventDefault(); const values = formObject(event.currentTarget); values.vin = values.vin.toUpperCase(); values.license_plate = values.license_plate.toUpperCase(); if (!values.owner_id) delete values.owner_id; fleetAction(async () => { const created = await api.createVehicle({ ...values, status: 'disconnected' }); state.vehicle = created.vehicle_code; state.deviceId = null; }, 'Vehicle registered.'); });
   document.querySelector('#vehicleUpdateForm')?.addEventListener('submit', (event) => { event.preventDefault(); const values = formObject(event.currentTarget); values.vin = values.vin.toUpperCase(); values.license_plate = values.license_plate.toUpperCase(); fleetAction(() => api.updateVehicle(state.vehicle, values), 'Vehicle updated.'); });
   document.querySelector('#removeVehicleBtn')?.addEventListener('click', () => { if (confirm('Remove this vehicle? Associated devices will be detached and retired.')) fleetAction(async () => { await api.removeVehicle(state.vehicle); state.deviceId = null; }, 'Vehicle removed; device history was retained.'); });
-  document.querySelector('#deviceCreateForm')?.addEventListener('submit', (event) => { event.preventDefault(); const values = formObject(event.currentTarget); if (!values.firmware_version) values.firmware_version = null; fleetAction(async () => { const created = await api.createDevice(state.vehicle, values); state.deviceId = created.id; }, 'Device registered in PENDING state.'); });
+  document.querySelector('#deviceCreateForm')?.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const values = formObject(event.currentTarget);
+    if (!values.firmware_version) values.firmware_version = null;
+    let created;
+    await fleetAction(async () => {
+      created = await api.createDevice(state.vehicle, values);
+      state.deviceId = created.id;
+    }, 'Device registered in PENDING state.');
+    if (!created?.device_key || !isAdmin()) return;
+    const dialog = document.createElement('dialog');
+    dialog.className = 'panel';
+    dialog.innerHTML = `<form method="dialog" class="data-form"><h2 class="section-title">Device credentials</h2><p class="help-text">Copy the key now. It is shown only once.</p><label>Device ID<input readonly value="${esc(created.id)}"></label><label>Device key<input readonly value="${esc(created.device_key)}"></label><button class="primary-btn">Done</button></form>`;
+    dialog.addEventListener('close', () => dialog.remove(), { once: true });
+    app.append(dialog);
+    dialog.showModal();
+  });
   document.querySelector('#deviceUpdateForm')?.addEventListener('submit', (event) => { event.preventDefault(); const values = formObject(event.currentTarget); if (!values.firmware_version) values.firmware_version = null; fleetAction(() => api.updateDevice(state.deviceId, values), 'Device updated.'); });
   document.querySelector('#deviceConfigurationForm')?.addEventListener('submit', (event) => { event.preventDefault(); const form = new FormData(event.currentTarget); const configuration = { captureEnabled: form.has('captureEnabled'), monitoringMode: form.get('monitoringMode'), heartbeatIntervalSeconds: Number(form.get('heartbeatIntervalSeconds')) }; fleetAction(() => api.updateDeviceConfiguration(state.deviceId, configuration), 'Device settings updated.'); });
   document.querySelector('#heartbeatForm')?.addEventListener('submit', (event) => { event.preventDefault(); const form = new FormData(event.currentTarget); const metrics = {}; if (form.get('batteryPercent')) metrics.batteryPercent = Number(form.get('batteryPercent')); if (form.get('temperatureCelsius')) metrics.temperatureCelsius = Number(form.get('temperatureCelsius')); fleetAction(() => api.heartbeat(state.deviceId, { health: form.get('health'), metrics }), 'Heartbeat received.'); });
@@ -578,12 +649,36 @@ function bind() {
   document.querySelector('#refreshBtn')?.addEventListener('click', async () => { await reload(); if (!state.notice && data.live) state.notice = 'Status refreshed.'; render(); });
   document.querySelector('#mapFilter')?.addEventListener('change', (e) => { state.mapVehicle = e.target.value; if (state.mapVehicle !== 'All Vehicles') state.vehicle = state.mapVehicle; render(); });
   document.querySelector('#applyFilters')?.addEventListener('click', () => { state.filters = { vehicle: field('#fVehicle'), range: field('#fRange'), type: field('#fType') }; show(); });
+  document.querySelector('#subscriptionForm')?.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const button = event.currentTarget.querySelector('button');
+    const feedback = document.querySelector('#subscriptionFeedback');
+    const vehicle = state.vehicle;
+    button.disabled = true;
+    feedback.hidden = true;
+    try {
+      const saved = await api.updateAlertSubscription(vehicle, {
+        email_enabled: form.has('email_enabled'),
+        include_simulations: form.has('include_simulations'),
+        event_types: form.getAll('event_types'),
+      });
+      if (state.page === 'alerts' && state.vehicle === vehicle) data.subscription = saved;
+      feedback.textContent = 'Alert preferences saved.';
+    } catch (err) {
+      if (err.status === 401) return endSession('Your session has expired. Please sign in again.');
+      feedback.textContent = err.message;
+    } finally {
+      button.disabled = false;
+      feedback.hidden = false;
+    }
+  });
   document.querySelector('#adminUserForm')?.addEventListener('submit', (event) => { event.preventDefault(); const values = formObject(event.currentTarget); fleetAction(() => api.createUser(values), `${cap(values.role === 'admin' ? 'admin' : 'customer')} account created.`); });
   bindFleet();
   initLiveMap();
 }
 
-window.addEventListener('hashchange', () => { const page = location.hash.replace('#/', '') || 'dashboard'; if (state.user && page !== state.page) { state.page = page; show(); } });
+window.addEventListener('hashchange', () => { const page = pageFromHash(); if (state.user && page !== state.page) { state.page = page; show(); } });
 
 async function restoreSession() {
   if (!api.hasToken()) return;

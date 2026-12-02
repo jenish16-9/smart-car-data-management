@@ -58,6 +58,11 @@ class Settings(BaseSettings):
     audio_classifier_backend: str = "mock"
     audio_model_path: str = "ml_artifacts/audio-baseline.joblib"
     audio_upload_max_bytes: int = 10_000_000
+    alert_smtp_host: str = ""
+    alert_smtp_port: int = 465
+    alert_smtp_username: str = ""
+    alert_smtp_password: str = ""
+    alert_email_from: str = ""
 
     # Development login seed; only applied when environment == "development".
     dev_admin_email: str = ""

@@ -1,5 +1,6 @@
 """IoT device registration, lifecycle, device-level controls and heartbeat history."""
 
+import asyncio
 import hashlib
 import hmac
 import secrets
@@ -19,16 +20,22 @@ from app.schemas.device import (
     DeviceControlsUpdate,
     DeviceCreate,
     DeviceOut,
+    DeviceRegisteredOut,
     DeviceUpdate,
     HeartbeatCreate,
     SimulatedAudioEvent,
 )
-from app.services import alert_service, audio_classifier, vehicle_service
+from app.services import alert_service, audio_classifier, notification_service, vehicle_service
 from app.services.device_rules import ONLINE_STATUSES, require_controllable, stale_cutoff, status_after_heartbeat
 
 
 def _hash_key(key: str) -> str:
     return hashlib.sha256(key.encode()).hexdigest()
+
+
+def _require_device_key(device: Device, key: str) -> None:
+    if not device.api_key_hash or not hmac.compare_digest(device.api_key_hash, _hash_key(key)):
+        raise ForbiddenError("Invalid device key")
 
 
 def _require_admin(user: User) -> None:
@@ -206,8 +213,7 @@ async def heartbeat(
     vehicle, and in both cases the payload hardware_id must match the registered one."""
     device = await _load(session, device_id)
     if device_key is not None:
-        if not device.api_key_hash or not hmac.compare_digest(device.api_key_hash, _hash_key(device_key)):
-            raise ForbiddenError("Invalid device key")
+        _require_device_key(device, device_key)
         vehicle = await vehicle_repository.get_by_ref(session, str(device.vehicle_id))
         code = vehicle.vehicle_code if vehicle else ""
     elif user is not None:
@@ -273,7 +279,9 @@ async def list_heartbeats(
     return await device_repository.list_heartbeats(session, device.id, start=start, end=end, limit=limit, offset=offset)
 
 
-async def create_device(session: AsyncSession, user: User, vehicle_ref: str, payload: DeviceCreate) -> DeviceOut:
+async def create_device(
+    session: AsyncSession, user: User, vehicle_ref: str, payload: DeviceCreate
+) -> DeviceRegisteredOut:
     """Vehicle-scoped registration used by the management UI; administrators only."""
     _require_admin(user)
     vehicle = await vehicle_service.get_accessible(session, user, vehicle_ref)
@@ -284,6 +292,7 @@ async def create_device(session: AsyncSession, user: User, vehicle_ref: str, pay
         "monitoringMode": "motion_triggered",
         "heartbeatIntervalSeconds": 30,
     }
+    key = f"dk_{secrets.token_urlsafe(32)}"
     device = await device_repository.create(
         session,
         vehicle_id=vehicle.id,
@@ -296,10 +305,11 @@ async def create_device(session: AsyncSession, user: User, vehicle_ref: str, pay
         firmware_version=payload.firmware_version,
         configuration=configuration,
         status="PENDING",
-        api_key_hash=_hash_key(f"dk_{secrets.token_urlsafe(32)}"),
+        api_key_hash=_hash_key(key),
     )
     await session.commit()
-    return await _to_out(session, await _load(session, str(device.id)), vehicle.vehicle_code)
+    details = await _to_out(session, await _load(session, str(device.id)), vehicle.vehicle_code)
+    return DeviceRegisteredOut(**details.model_dump(), device_key=key)
 
 
 async def list_vehicle_devices(session: AsyncSession, user: User, vehicle_ref: str) -> list[DeviceOut]:
@@ -337,13 +347,47 @@ async def classify_simulated_audio(
 ) -> SimulatedAudioEvent:
     _require_admin(user)
     device, vehicle_code = await get_accessible(session, user, device_id)
+    return await _classify_simulated_audio(
+        session, mongo, device, vehicle_code, audio_bytes, location=location, model_id=model_id
+    )
+
+
+async def ingest_edge_simulation(
+    session: AsyncSession,
+    mongo: AsyncIOMotorDatabase,
+    device_id: str,
+    device_key: str,
+    audio_bytes: bytes,
+    *,
+    location: str | None = None,
+) -> SimulatedAudioEvent:
+    device = await _load(session, device_id)
+    _require_device_key(device, device_key)
+    vehicle = await vehicle_repository.get_by_ref(session, str(device.vehicle_id))
+    if vehicle is None or not vehicle.is_active:
+        raise ConflictError("Device is not associated with an active vehicle")
+    return await _classify_simulated_audio(
+        session, mongo, device, vehicle.vehicle_code, audio_bytes, location=location, model_id="default"
+    )
+
+
+async def _classify_simulated_audio(
+    session: AsyncSession,
+    mongo: AsyncIOMotorDatabase,
+    device: Device,
+    vehicle_code: str,
+    audio_bytes: bytes,
+    *,
+    location: str | None,
+    model_id: str,
+) -> SimulatedAudioEvent:
     if device.status in {"DISABLED", "RETIRED"}:
         raise ConflictError(f"{device.status.title()} device rejects audio event data")
     if device.vehicle_id is None:
         raise ConflictError("Device is not associated with a vehicle")
     try:
         audio_classifier.validate_model_selection(model_id)
-        result = audio_classifier.classify_audio(audio_bytes)
+        result = await asyncio.to_thread(audio_classifier.classify_audio, audio_bytes)
     except (RuntimeError, ValueError) as exc:
         raise UnprocessableError(f"Audio classification failed: {exc}") from exc
 
@@ -379,6 +423,7 @@ async def classify_simulated_audio(
         )
         await session.commit()
         alert_id = alert.id
+        await notification_service.deliver_classified_alert(session, mongo, alert)
     return SimulatedAudioEvent(
         eventId=event_id,
         vehicleId=vehicle_code,

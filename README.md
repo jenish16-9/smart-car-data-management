@@ -231,9 +231,42 @@ register and manage vehicles/devices, choose the associated customer, send test 
 simulate audio events, and control vehicle/device lifecycle. The Admin page shows all registered
 accounts, vehicles, devices, and their ownership associations.
 
+## Demo a simulated edge device and email alerts
+
+1. Sign in as an administrator. Register an IoT device under a vehicle in **Vehicles & Devices**.
+   Copy the device ID and one-time key. For an existing device, an administrator can issue a
+   replacement key with `POST /api/v1/devices/{id}/rotate-key`.
+2. Sign in as the vehicle's owner or an assigned account. Open **Alert Details**, select the vehicle,
+   and expand **Alert Preferences**. Enable email and simulated alerts. Optionally choose alert categories.
+   Staff can subscribe from their own admin accounts. Preferences apply to the signed-in account.
+3. With the API running, execute this from `backend/`. The script prompts for the key without
+   echoing it. Run with no WAV files for a heartbeat-only check.
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.simulate_edge DEVICE_UUID 'C:\path\glass.wav' 'C:\path\siren.wav'
+```
+
+For a remote demo, pass `--api https://YOUR_HOST/api/v1`. The script sends a heartbeat before
+each clip and authenticates with the device key. Inference uses the configured model. A non-normal
+result at or above the confidence threshold creates a simulation alert. The submitted clips are
+prerecorded, and every event from the script is marked as a simulation.
+
+For outbound email, set `ALERT_SMTP_HOST`, `ALERT_EMAIL_FROM`, and your relay credentials
+(`ALERT_SMTP_USERNAME` / `ALERT_SMTP_PASSWORD`) in the backend's private `.env`, then restart the API.
+The relay must support implicit TLS (port 465 by default, configurable via `ALERT_SMTP_PORT`).
+Email is opt-in and goes to the account's registered address after a classified alert is saved.
+Simulated alerts require separate opt-in and have a `[Simulation]` subject prefix. Delivery is
+best-effort with server-side failure logging. Alerts remain visible in-app without an SMTP relay.
+MongoDB stores subscription preferences, so this feature needs no PostgreSQL migration.
+
 ## API endpoints
 
-All under `/api/v1` and protected by a `Bearer` JWT unless marked public.
+All under `/api/v1` and protected by a `Bearer` JWT unless marked public or device-key authenticated.
+
+- `GET /vehicles/{id}/alert-subscription` and `PUT /vehicles/{id}/alert-subscription` view and save
+  the current account's preferences for an accessible vehicle.
+- `POST /devices/{id}/simulated-edge-audio` accepts multipart `audio` (PCM WAV) and optional
+  `location`. Authenticate with `X-Device-Key`.
 
 | Area | Endpoints |
 | --- | --- |

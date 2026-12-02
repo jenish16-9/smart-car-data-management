@@ -6,16 +6,38 @@ from app.core.dependencies import get_current_user
 from app.db.mongodb import get_mongo_db
 from app.db.postgres import get_session
 from app.models.user import User
-from app.schemas.device import DeviceCreate, DeviceOut
+from app.schemas.device import DeviceCreate, DeviceOut, DeviceRegisteredOut
+from app.schemas.subscription import AlertSubscription
 from app.schemas.vehicle import DeviceLogOut, VehicleControlsUpdate, VehicleCreate, VehicleOut, VehicleUpdate
-from app.services import device_service, vehicle_service
+from app.services import device_service, notification_service, vehicle_service
 
 router = APIRouter(prefix="/vehicles", tags=["Vehicles"])
 
 
+@router.get("/{vehicle_id}/alert-subscription", response_model=AlertSubscription)
+async def get_alert_subscription(
+    vehicle_id: str,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+    mongo: AsyncIOMotorDatabase = Depends(get_mongo_db),
+) -> AlertSubscription:
+    return await notification_service.subscription(session, mongo, user, vehicle_id)
+
+
+@router.put("/{vehicle_id}/alert-subscription", response_model=AlertSubscription)
+async def put_alert_subscription(
+    vehicle_id: str,
+    payload: AlertSubscription,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+    mongo: AsyncIOMotorDatabase = Depends(get_mongo_db),
+) -> AlertSubscription:
+    return await notification_service.subscription(session, mongo, user, vehicle_id, payload)
+
+
 @router.post(
     "/{vehicle_id}/devices",
-    response_model=DeviceOut,
+    response_model=DeviceRegisteredOut,
     status_code=status.HTTP_201_CREATED,
 )
 async def create_device(
@@ -23,7 +45,7 @@ async def create_device(
     payload: DeviceCreate,
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
-) -> DeviceOut:
+) -> DeviceRegisteredOut:
     return await device_service.create_device(session, user, vehicle_id, payload)
 
 
