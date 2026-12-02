@@ -17,7 +17,7 @@ from app.core.errors import ServiceError
 from app.db.mongodb import ALERT_SUBSCRIPTIONS
 from app.models.alert import Alert
 from app.models.user import User
-from app.repositories import user_repository, vehicle_repository
+from app.repositories import alert_repository, user_repository, vehicle_repository
 from app.schemas.subscription import AlertSubscription
 from app.services import vehicle_service
 
@@ -80,27 +80,51 @@ def _send_email(recipient: str, alert: Alert, vehicle_code: str) -> None:
         client.send_message(message)
 
 
-async def deliver_classified_alert(session: AsyncSession, mongo: AsyncIOMotorDatabase, alert: Alert) -> None:
-    """Best-effort email after the alert commits. A failed email never removes the alert."""
+async def _delivery_outcome(session: AsyncSession, mongo: AsyncIOMotorDatabase, alert: Alert) -> tuple[str, str]:
     if not settings.alert_smtp_host or not settings.alert_email_from:
-        return
+        return "email_skipped", "Email is not configured on this server."
+    sent = failed = 0
     try:
-        vehicle = await vehicle_repository.get_by_ref(session, str(alert.vehicle_id))
-        if vehicle is None or not vehicle.is_active:
-            return
-        query = {"vehicle_id": str(vehicle.id), "preferences.email_enabled": True}
-        async for document in mongo[ALERT_SUBSCRIPTIONS].find(query):
-            prefs = AlertSubscription.model_validate(document["preferences"])
-            if alert.is_simulation and not prefs.include_simulations:
-                continue
-            if prefs.event_types and alert.event_type not in prefs.event_types:
-                continue
-            recipient = await user_repository.get_by_id(session, UUID(document["user_id"]))
-            if recipient is None or not await vehicle_repository.user_can_access(session, recipient, vehicle):
-                continue
-            try:
-                await asyncio.to_thread(_send_email, recipient.email, alert, vehicle.vehicle_code)
-            except (OSError, ValueError) as exc:
-                logger.warning("Alert %s email delivery failed (%s)", alert.id, type(exc).__name__)
+        # A failed lookup can roll back to the savepoint and still leave room to record its outcome.
+        async with session.begin_nested():
+            vehicle = await vehicle_repository.get_by_ref(session, str(alert.vehicle_id))
+            if vehicle is None or not vehicle.is_active:
+                return "email_skipped", "The vehicle is no longer active."
+            query = {"vehicle_id": str(vehicle.id), "preferences.email_enabled": True}
+            async for document in mongo[ALERT_SUBSCRIPTIONS].find(query):
+                prefs = AlertSubscription.model_validate(document["preferences"])
+                if alert.is_simulation and not prefs.include_simulations:
+                    continue
+                if prefs.event_types and alert.event_type not in prefs.event_types:
+                    continue
+                recipient = await user_repository.get_by_id(session, UUID(document["user_id"]))
+                if recipient is None or not await vehicle_repository.user_can_access(session, recipient, vehicle):
+                    continue
+                try:
+                    await asyncio.to_thread(_send_email, recipient.email, alert, vehicle.vehicle_code)
+                    sent += 1
+                except (OSError, ValueError) as exc:
+                    failed += 1
+                    logger.warning("Alert %s email delivery failed (%s)", alert.id, type(exc).__name__)
     except (PyMongoError, SQLAlchemyError, ValueError) as exc:
         logger.warning("Alert %s notification lookup failed (%s)", alert.id, type(exc).__name__)
+        return "email_failed", f"Subscription lookup failed. SMTP accepted {sent} email(s) before the failure."
+    if failed:
+        return "email_failed", f"SMTP accepted {sent} email(s); {failed} attempt(s) failed."
+    if sent:
+        return "email_sent", f"SMTP accepted {sent} email(s) for delivery."
+    return "email_skipped", "No eligible email subscriptions matched this alert."
+
+
+async def deliver_classified_alert(session: AsyncSession, mongo: AsyncIOMotorDatabase, alert: Alert) -> None:
+    """Best-effort email and audit after the alert commits."""
+    alert_id = alert.id
+    try:
+        action_type, notes = await _delivery_outcome(session, mongo, alert)
+        await alert_repository.add_action(
+            session, alert_id=alert_id, user_id=None, action_type=action_type, notes=notes
+        )
+        await session.commit()
+    except SQLAlchemyError as exc:
+        await session.rollback()
+        logger.warning("Could not record alert %s email outcome (%s)", alert_id, type(exc).__name__)

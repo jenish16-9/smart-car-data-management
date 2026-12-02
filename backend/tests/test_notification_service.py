@@ -1,13 +1,14 @@
 import smtplib
 import ssl
 from unittest.mock import MagicMock
+from uuid import UUID, uuid4
 
 import pytest
 
 from app.core.config import settings
 from app.models.alert import Alert
 from app.models.common import utcnow
-from app.services import notification_service
+from app.services import alert_service, notification_service
 
 
 @pytest.fixture
@@ -61,3 +62,46 @@ def test_starttls_failure_does_not_send_credentials(monkeypatch, smtp_clients):
 
     client.login.assert_not_called()
     client.send_message.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("configured", "subscribe", "fail", "expected"),
+    [
+        (True, True, False, "email_sent"),
+        (True, False, False, "email_skipped"),
+        (False, True, False, "email_skipped"),
+        (True, True, True, "email_failed"),
+    ],
+)
+async def test_classified_alert_records_email_outcome(
+    client, admin_headers, vehicle, sessionmaker, mongo_db, monkeypatch, configured, subscribe, fail, expected
+):
+    monkeypatch.setattr(settings, "alert_smtp_host", "smtp.example.com" if configured else "")
+    monkeypatch.setattr(settings, "alert_email_from", "sender@example.com")
+    sender = MagicMock(side_effect=smtplib.SMTPDataError(554, b"SMTP rejected the message") if fail else None)
+    monkeypatch.setattr(notification_service, "_send_email", sender)
+    if subscribe:
+        response = await client.put(
+            f"/vehicles/{vehicle['id']}/alert-subscription",
+            headers=admin_headers,
+            json={"email_enabled": True, "include_simulations": True},
+        )
+        assert response.status_code == 200, response.text
+
+    async with sessionmaker() as session:
+        alert = await alert_service.create_from_simulation(
+            session,
+            vehicle_id=UUID(vehicle["id"]),
+            event_id=uuid4(),
+            analysis={"predicted_class": "screaming", "confidence": 0.99},
+            location=None,
+        )
+        alert_id = alert.id
+        await session.commit()
+        await notification_service.deliver_classified_alert(session, mongo_db, alert)
+
+    detail = await client.get(f"/alerts/{alert_id}", headers=admin_headers)
+    assert detail.status_code == 200, detail.text
+    assert [action["action_type"] for action in detail.json()["actions"]] == ["created", expected]
+    assert detail.json()["actions"][1]["notes"]
+    assert sender.call_count == int(configured and subscribe)

@@ -412,7 +412,7 @@ async def _classify_simulated_audio(
         "created_at": timestamp,
     }
     await analysis_repository.insert_result(mongo, document)
-    alert_id = None
+    alert = None
     if alert_service.should_raise_alert(result.event_type, result.confidence):
         alert = await alert_service.create_from_simulation(
             session,
@@ -422,9 +422,7 @@ async def _classify_simulated_audio(
             location=location,
         )
         await session.commit()
-        alert_id = alert.id
-        await notification_service.deliver_classified_alert(session, mongo, alert)
-    return SimulatedAudioEvent(
+    event = SimulatedAudioEvent(
         eventId=event_id,
         vehicleId=vehicle_code,
         deviceId=device.id,
@@ -437,5 +435,8 @@ async def _classify_simulated_audio(
         modelName=result.model_name,
         modelVersion=result.model_version,
         processingTimestamp=result.processing_timestamp,
-        alertId=alert_id,
+        alertId=alert.id if alert else None,
     )
+    if alert:
+        await notification_service.deliver_classified_alert(session, mongo, alert)
+    return event

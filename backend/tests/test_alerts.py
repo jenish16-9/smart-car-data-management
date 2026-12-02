@@ -34,8 +34,8 @@ async def test_acknowledge_alert_records_action(client, admin_headers, vehicle):
     assert response.json()["status"] == "acknowledged" and response.json()["reviewed_at"]
 
     detail = (await client.get(f"/alerts/{alert['id']}", headers=admin_headers)).json()
-    assert [a["action_type"] for a in detail["actions"]] == ["created", "acknowledged"]
-    assert detail["actions"][1]["notes"] == "Looking into it"
+    assert [a["action_type"] for a in detail["actions"]] == ["created", "email_skipped", "acknowledged"]
+    assert detail["actions"][-1]["notes"] == "Looking into it"
     assert (await client.post(f"/alerts/{alert['id']}/acknowledge", headers=admin_headers)).status_code == 409
 
 

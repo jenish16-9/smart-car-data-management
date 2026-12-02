@@ -102,11 +102,12 @@ async def create_audio(
         message=f"Audio {audio.file_name} classified as {document['predicted_class']}",
         timestamp=utcnow(),
     )
+    response = AudioOut.from_model(audio, analysis=AnalysisOut.from_document(document), alert_id=alert_id)
     if alert_id is not None:
         alert = await alert_repository.get(session, alert_id)
         if alert is not None:
             await notification_service.deliver_classified_alert(session, mongo, alert)
-    return AudioOut.from_model(audio, analysis=AnalysisOut.from_document(document), alert_id=alert_id)
+    return response
 
 
 async def list_audio(

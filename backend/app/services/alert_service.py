@@ -107,6 +107,9 @@ async def create_alert(session: AsyncSession, user: User, payload: AlertCreate) 
     await alert_repository.add_action(
         session, alert_id=alert.id, user_id=user.id, action_type="created", notes="Created manually"
     )
+    await alert_repository.add_action(
+        session, alert_id=alert.id, user_id=None, action_type="email_skipped", notes="Manually created alert."
+    )
     await session.commit()
     return AlertOut.from_model(alert)
 
